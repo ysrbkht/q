@@ -823,15 +823,15 @@ function render() {
   const S = { dir: curl.dir, corner: curl.corner, finger: curl.finger, dark: darkNow() };
   if (curl.dir === 1) {
     S.leaf = getTex(cur.L); S.leafX = 0;                    // برگهٔ سمت چپ
-    S.otherPage = spread ? getTex(cur.R) : null; S.otherX = pw;
+    S.otherPage = spread ? getTex(cur.R) : null; S.otherX = L.pw;
     S.underL = getTex(nx.L); S.underR = spread ? getTex(nx.R) : null;
   } else if (curl.dir === -1) {
-    S.leaf = spread ? getTex(cur.R) : getTex(cur.L); S.leafX = spread ? pw : 0;
+    S.leaf = spread ? getTex(cur.R) : getTex(cur.L); S.leafX = spread ? L.pw : 0;
     S.otherPage = spread ? getTex(cur.L) : null; S.otherX = 0;
     S.underL = getTex(pv.L); S.underR = spread ? getTex(pv.R) : null;
   } else {
     S.leaf = getTex(cur.L); S.leafX = 0;
-    S.otherPage = spread ? getTex(cur.R) : null; S.otherX = pw;
+    S.otherPage = spread ? getTex(cur.R) : null; S.otherX = L.pw;
   }
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, L.cw, L.ph);
@@ -1359,6 +1359,14 @@ addEventListener('popstate', () => {
 });
 
 // ================== Init ==================
+// اگر جایی از کد خطا داد، به‌جای صفحهٔ خالی، پیام کوتاه نشان داده شود (برای پیدا کردن مشکل)
+addEventListener('error', e => {
+  const b = document.createElement('div');
+  b.style.cssText = 'position:fixed;left:8px;right:8px;bottom:8px;z-index:99999;background:#B3261E;color:#fff;padding:10px 12px;border-radius:12px;font:12px/1.6 system-ui;direction:ltr;text-align:left;white-space:pre-wrap';
+  b.textContent = 'JS error: ' + (e.message || e.error) + '  @' + e.lineno + ':' + e.colno;
+  document.body.appendChild(b);
+  setTimeout(() => b.remove(), 15000);
+});
 (async function init() {
   applyTheme();
   setLanguage(currentLang);
