@@ -1,4 +1,4 @@
-const APP_CACHE_NAME = 'quran-app-v30';           // با هر تغییر index.html این نسخه بالا می‌رود
+const APP_CACHE_NAME = 'quran-app-v31';           // با هر تغییر index.html این نسخه بالا می‌رود
 const IMAGE_CACHE_NAME = 'quran-cache-webp-v1';   // باید با index.html یکی باشد؛ این نام هرگز تغییر نکند
 const QURAN_IMAGE_RE = /Quran\d{3}\.(?:jpg|webp)/;
 const FONT_CSS = 'https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Almarai:wght@400;700;800&family=Vazirmatn:wght@300;400;500;600;700&display=swap';

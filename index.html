@@ -511,7 +511,7 @@ function applyTranslations() {
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t[el.dataset.i18n]; });
   document.querySelectorAll('[data-i18n-t]').forEach(el => { const v = t[el.dataset.i18nT]; el.title = v; el.setAttribute('aria-label', v); });
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t[el.dataset.i18nPh]; });
-  const v = $('verTxt'); if (v) v.textContent = t.version + ' ' + fmt('3.1');
+  const v = $('verTxt'); if (v) v.textContent = t.version + ' ' + fmt('3.2');
 }
 function setLanguage(lang) {
   currentLang = lang;
@@ -699,7 +699,9 @@ function prefetchAround() {
   });
 }
 
-// ================== Book renderer (ورق زدن دور شیرازهٔ مصحف) ==================
+// ================== Book renderer (بلند شدن و خم شدن کاغذ از لبه، مثل iBooks) ==================
+//  برگه از لبهٔ آزادِ کاغذ بلند می‌شود و می‌خوابد؛ لبهٔ آزاد برگه دقیقاً زیر انگشت می‌ماند،
+//  پشتِ کاغذ (سفیدِ خمیده) روی صفحهٔ فعلی می‌افتد، و بعد از نیمه صفحهٔ بعد از زیرش بیرون می‌آید.
 function drawBook(c, pw, h, isSpread, S) {
   const tw = isSpread ? pw * 2 : pw, paper = S.dark ? '#171717' : '#fff';
   const page = (tex, l, r) => {
@@ -717,69 +719,65 @@ function drawBook(c, pw, h, isSpread, S) {
     c.fillStyle = b; c.fillRect(pw, 0, g * .9, h);
     c.fillStyle = 'rgba(0,0,0,.16)'; c.fillRect(pw - .5, 0, 1, h);
   };
-  const idle = () => { page(S.front, 0, pw); if (isSpread) page(S.underR, pw, tw); gutter(); };
+  const idle = () => { page(S.front, 0, pw); if (isSpread) page(S.other, pw, tw); gutter(); };
   if (!S.dir) return idle();
-  // ۱) صفحه‌های زیرین (همان صفحه‌ای که برگه از رویش بلند می‌شود)
-  page(S.underL, 0, pw);
-  if (isSpread) page(S.underR, pw, tw);
-  // ۲) سایهٔ برگه روی صفحه‌های زیرین
-  drawLeafShadow(c, pw, h, isSpread, S);
-  // ۳) برگه دور شیرازهٔ مصحف می‌چرخد
-  drawLeaf(c, pw, h, S.t, S.front, S.back, S.dark);
-  gutter();
-}
-const LEAF_N = 20;
-//  برگه دور شیرازه می‌چرخد، نه دور گوشهٔ بیرونی:
-//  a = فاصله از شیرازه (۰ تا pw)، θ = زاویهٔ برگه (۰ = خوابیده روی چپ، π = برگشته روی راست)
-//  «چشم» پرسپکتیو: لبهٔ بیرونی دورتر است، پس کوتاه‌تر و کمی کوچک‌تر دیده می‌شود (k)، دقیقاً مثل مصحف واقعی.
-function drawLeaf(c, pw, h, t, front, back, dark) {
-  const theta = Math.PI * clamp(t, 0, 1), sin = Math.sin(theta), cos = Math.cos(theta);
-  const seenFront = cos >= 0, tex = seenFront ? front : back;      // از کدام روی برگه دیده می‌شود
-  const paper = dark ? '#171717' : '#fff';
-  if (!tex) { if (seenFront) { c.fillStyle = paper; c.fillRect(0, 0, pw, h); } return; }
-  const P = pw * 2.6, sw = tex.width / LEAF_N;
-  const kOf = a => P / (P + a * sin);
-  const xOf = a => pw - a * cos * kOf(a);
-  let lastX = pw, lastTop = 0, lastH = h;
-  for (let i = 0; i < LEAF_N; i++) {
-    const a0 = pw * i / LEAF_N, a1 = pw * (i + 1) / LEAF_N;
-    const x0 = xOf(a0), x1 = xOf(a1), h0 = h * kOf(a0), h1 = h * kOf(a1);
-    const top0 = (h - h0) / 2, top1 = (h - h1) / 2;
-    const left = Math.min(x0, x1), right = Math.max(x0, x1), w = right - left;
-    const top = Math.min(top0, top1), hh = Math.max(h0, h1);
-    lastX = x1; lastTop = top1; lastH = h1;
-    if (w < 0.25) continue;                                        // نزدیک زاویهٔ ۹۰° برگه تقریباً دیده نمی‌شود
-    // رویِ برگه: لبهٔ راستِ صفحه روی شیرازه است؛ پشتِ برگه (صفحهٔ راست) لبهٔ چپش روی شیرازه
-    const src = seenFront ? tex.width - sw * (i + 1) : sw * i;
+  const dir = S.dir, t = clamp(S.t, 0, 1), s = t * pw;
+  const fold = dir > 0 ? s : tw - s;                      // خط تا: از لبهٔ آزاد به‌سمت شیرازه می‌رود
+  const free = dir > 0 ? 2 * s : tw - 2 * s;               // لبهٔ آزادِ برگه در تصویر (همیشه زیر انگشت)
+
+  // ۱) صفحه‌های زیرین
+  if (dir > 0) { page(S.reveal, 0, pw); if (isSpread) page(S.other, pw, tw); }
+  else { if (isSpread) page(S.other, 0, pw); page(S.reveal, isSpread ? pw : 0, isSpread ? tw : pw); }
+
+  // ۲) بخش صافِ صفحهٔ فعلی (قسمتی که هنوز نخوابیده)
+  c.save();
+  c.beginPath();
+  if (dir > 0) c.rect(s, 0, Math.max(0, pw - s), h);
+  else if (isSpread) c.rect(pw, 0, Math.max(0, tw - s - pw), h);
+  else c.rect(0, 0, Math.max(0, pw - s), h);
+  c.clip();
+  page(S.front, dir < 0 && isSpread ? pw : 0, dir < 0 && isSpread ? tw : pw);
+  c.restore();
+
+  // ۳) برگهٔ بلندشده: پشتِ کاغذ که می‌خوابد + خمیدگی
+  const fL = dir > 0 ? s : tw - 2 * s, fR = dir > 0 ? 2 * s : tw - s;
+  const vL = Math.max(0, fL), vR = Math.min(tw, fR);
+  if (vR - vL > 0.5) {
+    // سایهٔ برگهٔ بلندشده روی صفحه‌ای که از زیرش بیرون می‌آید (نزدیک خط تا، رو به صفحهٔ بعد محو می‌شود)
     c.save();
-    c.beginPath();
-    c.moveTo(x0, top0); c.lineTo(x1, top1); c.lineTo(x1, top1 + h1); c.lineTo(x0, top0 + h0); c.closePath();
-    c.clip();                                                      // پله‌های برش با ۰٫۵ پیکسل هم‌پوشانی پوشانده می‌شوند
-    c.drawImage(tex, src, 0, sw, tex.height, left - 0.5, top - 0.5, w + 1, hh + 1);
-    // نور برگه: نزدیک شیرازه تیره‌تر، لبهٔ بیرونی روشن‌تر (در حالت خوابیده صفر است تا پرش دیده نشود)
-    const u = (i + 0.5) / LEAF_N;
-    const al = seenFront ? 0.21 * sin * (1 - 0.6 * u) : 0.30 * sin * (0.30 + 0.70 * u);
-    c.fillStyle = 'rgba(0,0,0,' + al.toFixed(3) + ')';
-    c.fillRect(left - 0.5, top - 0.5, w + 1, hh + 1);                 // داخل همان برش، تا لبهٔ کاغذ پله‌دار نشود
+    const sh0 = dir > 0 ? s : tw - s, sh1 = dir > 0 ? Math.max(0, s - 34) : Math.min(tw, tw - s + 34);
+    const gs = c.createLinearGradient(sh0, 0, sh1, 0);
+    gs.addColorStop(0, 'rgba(0,0,0,.26)'); gs.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = gs; c.fillRect(Math.min(sh0, sh1), 0, Math.abs(sh1 - sh0), h);
     c.restore();
+
+    c.save();
+    c.beginPath(); c.rect(vL, 0, vR - vL, h); c.clip();
+    c.fillStyle = paper; c.fillRect(vL, 0, vR - vL, h);                 // پشتِ کاغذِ سفید
+    const g = c.createLinearGradient(dir > 0 ? vR : vL, 0, dir > 0 ? vL : vR, 0);
+    g.addColorStop(0, S.dark ? 'rgba(255,255,255,.10)' : 'rgba(255,255,255,.55)');   // لبهٔ آزادِ خمیده، نور می‌گیرد
+    g.addColorStop(.22, 'rgba(0,0,0,.04)');
+    g.addColorStop(.75, 'rgba(0,0,0,.10)');
+    g.addColorStop(1, 'rgba(0,0,0,.26)');                                          // نزدیک خط تا، سایه
+    c.fillStyle = g; c.fillRect(vL, 0, vR - vL, h);
+    // بعد از نیمه، صفحهٔ مقصد از زیر برگه بیرون می‌آید (لبۀ آزاد آن نزدیک خط تاست)
+    if (t > 0.5) {
+      c.save();
+      if (dir > 0) { if (isSpread) { c.beginPath(); c.rect(pw, 0, pw, h); c.clip(); } page(S.land, pw, tw); }
+      else page(S.land, 0, pw);
+      c.restore();
+    }
+    c.restore();
+
+    // خط تای برگه + لبهٔ آزادِ کاغذ
+    if (fold > 0 && fold < tw) { c.fillStyle = 'rgba(0,0,0,.16)'; c.fillRect(fold - .5, 0, 1, h); }
+    if (free > 0 && free < tw) {
+      c.strokeStyle = S.dark ? 'rgba(255,255,255,.22)' : 'rgba(255,255,255,.85)';
+      c.lineWidth = 2;
+      c.beginPath(); c.moveTo(free, 0); c.lineTo(free, h); c.stroke();
+    }
   }
-  if (sin > 0.03) {                                                 // لبهٔ نازک کاغذ
-    c.strokeStyle = dark ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.7)';
-    c.lineWidth = 1.4;
-    c.beginPath(); c.moveTo(lastX, lastTop); c.lineTo(lastX, lastTop + lastH); c.stroke();
-  }
-}
-function drawLeafShadow(c, pw, h, isSpread, S) {
-  const sin = Math.sin(Math.PI * clamp(S.t, 0, 1));
-  if (sin < 0.02) return;
-  const a = 0.30 * sin;
-  let gr = c.createLinearGradient(0, 0, pw, 0);
-  gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,' + (a * 0.85).toFixed(3) + ')');
-  c.fillStyle = gr; c.fillRect(0, 0, pw, h);
-  if (!isSpread) return;
-  gr = c.createLinearGradient(pw, 0, pw * 2, 0);
-  gr.addColorStop(0, 'rgba(0,0,0,' + a.toFixed(3) + ')'); gr.addColorStop(1, 'rgba(0,0,0,0)');
-  c.fillStyle = gr; c.fillRect(pw, 0, pw, h);
+  gutter();
 }
 
 // ================== Layout & render ==================
@@ -804,10 +802,16 @@ function render() {
   const st = step(), cur = pairOf(currentFile), nx = pairOf(currentFile + st), pv = pairOf(currentFile - st);
   const S = { dir: curl.dir, t: curl.t, dark: darkNow() };
   if (curl.dir === 1) {
-    S.front = getTex(cur.L); S.back = spread ? getTex(nx.R) : null; S.underL = getTex(nx.L); S.underR = spread ? getTex(cur.R) : null;
+    S.front = getTex(cur.L);                              // صفحهٔ فعلی (چپ)
+    S.other = spread ? getTex(cur.R) : null;               // صفحهٔ فعلی (راست)
+    S.reveal = getTex(nx.L);                              // صفحهٔ بعدی که از زیرش بیرون می‌آید
+    S.land = spread ? getTex(nx.R) : getTex(nx.L);          // صفحهٔ مقصد بعد از نیمه
   } else if (curl.dir === -1) {
-    S.front = getTex(pv.L); S.back = spread ? getTex(cur.R) : null; S.underL = getTex(cur.L); S.underR = spread ? getTex(pv.R) : null;
-  } else { S.front = getTex(cur.L); S.underR = spread ? getTex(cur.R) : null; }
+    S.front = spread ? getTex(cur.R) : getTex(cur.L);
+    S.other = spread ? getTex(cur.L) : null;
+    S.reveal = spread ? getTex(pv.R) : getTex(pv.L);         // صفحهٔ قبلی
+    S.land = getTex(pv.L);
+  } else { S.front = getTex(cur.L); S.other = spread ? getTex(cur.R) : null; }
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, L.cw, L.ph);
   drawBook(ctx, L.pw, L.ph, spread, S);
@@ -926,9 +930,8 @@ function autoTurn(dir) {                                     // کلید جهت�
   if (scale > 1.05) resetZoom();                             // با زوم فعال هم باید بتوان ورق زد
   curl.dir = dir;
   const rm = reducedMQ.matches;
-  const from = dir > 0 ? 0 : 1, to = dir > 0 ? 1 : 0;
-  curl.t = rm ? to : from;                                   // در حالت کاهش حرکت، بی‌درنگ
-  settle(rm ? to : from, to, true, rm ? 0 : 560);
+  curl.t = rm ? 1 : 0;                                       // در حالت کاهش حرکت، بی‌درنگ
+  settle(rm ? 1 : 0, 1, true, rm ? 0 : 520);
 }
 const nextPage = () => autoTurn(1), prevPage = () => autoTurn(-1);
 
@@ -960,14 +963,11 @@ function handleTap(x, y) {
 function startCurl(dir) {
   if (!canTurn(dir)) { g.mode = 'none'; edgeHint(dir); return; }
   clearTimeout(tapT); lastTap = 0;                          // حرکت افقی، «تک‌ضربه» نیست
-  curl.dir = dir;
-  curl.t = dir > 0 ? 0 : 1;                                 // برگه از همان حالتی که هست گرفته می‌شود
+  curl.dir = dir; curl.t = 0;                                 // برگه از لبهٔ آزاد کاغذ بلند می‌شود
   g.mode = 'curl';
 }
 function updateCurl(dx) {
-  const maxAx = 2 * L.pw, gain = 1.6;
-  const ax = clamp(curl.dir > 0 ? dx * gain : maxAx + dx * gain, 0, maxAx);
-  curl.t = Math.acos(clamp(1 - ax / L.pw, -1, 1)) / Math.PI;   // لبهٔ برگه، تقریباً زیر انگشت می‌ماند
+  curl.t = clamp(Math.abs(dx) / (2 * L.pw), 0, 1);              // لبهٔ آزاد کاغذ دقیقاً زیر انگشت می‌ماند
   scheduleRender();
 }
 function finishCurl(gg, cancelled) {
@@ -975,9 +975,8 @@ function finishCurl(gg, cancelled) {
   if (s.length >= 2) { const a = s[0], b = s[s.length - 1], dt = b[1] - a[1]; if (dt > 0) vx = (b[0] - a[0]) / dt * 1000; }
   const dir = curl.dir, t = curl.t;
   let commit = false;
-  if (!cancelled) commit = dir > 0 ? (t > 0.5 || vx > 700) : (t < 0.5 || vx < -700);
-  const land = dir > 0 ? 1 : 0, back = dir > 0 ? 0 : 1;
-  settle(t, commit ? land : back, commit, reducedMQ.matches ? 0 : 320);
+  if (!cancelled) commit = dir > 0 ? (t > 0.5 || vx > 550) : (t > 0.5 || vx < -550);
+  settle(t, commit ? 1 : 0, commit, reducedMQ.matches ? 0 : 280);
 }
 swipe.addEventListener('pointerdown', e => {
   if (e.target.closest('.nav-btn')) return;
