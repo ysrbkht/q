@@ -511,7 +511,7 @@ function applyTranslations() {
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t[el.dataset.i18n]; });
   document.querySelectorAll('[data-i18n-t]').forEach(el => { const v = t[el.dataset.i18nT]; el.title = v; el.setAttribute('aria-label', v); });
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t[el.dataset.i18nPh]; });
-  const v = $('verTxt'); if (v) v.textContent = t.version + ' ' + fmt('3.3');
+  const v = $('verTxt'); if (v) v.textContent = t.version + ' ' + fmt('3.4');
 }
 function setLanguage(lang) {
   currentLang = lang;
@@ -699,9 +699,10 @@ function prefetchAround() {
   });
 }
 
-// ================== Book renderer (گوشهٔ برگه بلند می‌شود و کاغذ تا می‌خورد) ==================
-//  گوشهٔ برگه که برمی‌دارید تا می‌خورد و پشتِ کاغذ روی صفحه می‌افتد؛ گوشهٔ دیگرِ برگه (شیرازه)
-//  چسبیده به مصحف می‌ماند و صفحه از شیرازه‌اش تکان نمی‌خورد. بعد از نیمه، صفحهٔ بعد/قبل از زیرش می‌آید.
+// ================== Book renderer (Page Curl روی Canvas) ==================
+//  C = نقطهٔ گرفته‌شده روی لبهٔ برگه (0, cy)   P = جای انگشت (px, py)
+//  خط تا = عمودمنصف C و P؛ بخش نزدیک C بلند می‌شود و روی خط تا برمی‌گردد (پشت برگه).
+//  حالت دوصفحه: برگه همان صفحهٔ چپ است و روی شیرازه (x = pw) به صفحهٔ راست می‌افتد.
 function polyClip(poly, mx, my, nx, ny, sign) {
   const out = [], n = poly.length;
   for (let i = 0; i < n; i++) {
@@ -713,11 +714,11 @@ function polyClip(poly, mx, my, nx, ny, sign) {
   }
   return out;
 }
-function clipRect(poly, x0, y0, w, h) {
-  let r = polyClip(poly, x0, y0, 1, 0, 1);
-  r = polyClip(r, x0 + w, y0, -1, 0, 1);
-  r = polyClip(r, x0, y0, 0, 1, 1);
-  return polyClip(r, x0, y0 + h, 0, -1, 1);
+function clipRect(poly, w, h) {
+  let r = polyClip(poly, 0, 0, 1, 0, 1);
+  r = polyClip(r, w, 0, -1, 0, 1);
+  r = polyClip(r, 0, 0, 0, 1, 1);
+  return polyClip(r, 0, h, 0, -1, 1);
 }
 function pathOf(c, poly) {
   c.beginPath(); c.moveTo(poly[0][0], poly[0][1]);
@@ -741,62 +742,56 @@ function drawBook(c, pw, h, isSpread, S) {
     c.fillStyle = b; c.fillRect(pw, 0, g * .9, h);
     c.fillStyle = 'rgba(0,0,0,.16)'; c.fillRect(pw - .5, 0, 1, h);
   };
-  if (!S.dir) { page(S.leaf, S.leafX, S.leafX + pw); if (isSpread) page(S.otherPage, S.otherX, S.otherX + pw); gutter(); return; }
+  const idle = () => { page(S.front, 0, pw); if (isSpread) page(S.underR, pw, tw); gutter(); };
 
-  const C = S.corner, P = S.finger, dir = S.dir;
-  const dx = P[0] - C[0], dy = P[1] - C[1], dist = Math.hypot(dx, dy);
-  if (dist < 2) { page(S.leaf, S.leafX, S.leafX + pw); if (isSpread) page(S.otherPage, S.otherX, S.otherX + pw); gutter(); return; }
-  const nx = dx / dist, ny = dy / dist, mx = (C[0] + P[0]) / 2, my = (C[1] + P[1]) / 2;
-  const leafRect = [[S.leafX, 0], [S.leafX + pw, 0], [S.leafX + pw, h], [S.leafX, h]];
-  const lifted = polyClip(leafRect, mx, my, nx, ny, -1);          // گوشه‌ای که بلند شده (سمت گوشهٔ گرفته‌شده)
-  const flat = polyClip(leafRect, mx, my, nx, ny, 1);              // بقیهٔ برگه که چسبیده مانده
-  if (lifted.length < 3 || flat.length < 3) { page(S.leaf, S.leafX, S.leafX + pw); if (isSpread) page(S.otherPage, S.otherX, S.otherX + pw); gutter(); return; }
+  const dx = S.px, dy = S.py - S.cy, dist = Math.hypot(dx, dy);
+  if (!S.curling || dist < 1.5) return idle();
 
-  // ۰) صفحه‌های زیرین (بعد/قبل) + صفحهٔ دیگرِ مصحف؛ محو شدن نرم تا صفحهٔ بعد جایگزین شود
-  const p = clamp(dist / pw, 0, 1);
-  const fade = p < 0.55 ? 1 : Math.max(0, 1 - (p - 0.55) / 0.45);
+  const u = pw / 360, nx = dx / dist, ny = dy / dist, mx = S.px / 2, my = (S.cy + S.py) / 2;
+  // وقتی برگه تقریباً کامل خوابید، سایه‌ها محو می‌شوند (بدون پرش در پایان)
+  const fade = 1 - Math.min(1, Math.max(0, mx / pw - 0.72) / 0.28);
+  const rect = [[0, 0], [pw, 0], [pw, h], [0, h]];
+  const lifted = polyClip(rect, mx, my, nx, ny, -1);
+  if (lifted.length < 3) return idle();
+  const flat = polyClip(rect, mx, my, nx, ny, 1);
+  const hasFlat = flat.length >= 3;
+
+  // ۱) صفحه‌های زیرین + سایهٔ برگهٔ بلندشده
   page(S.underL, 0, pw);
   if (isSpread) page(S.underR, pw, tw);
+  c.save(); pathOf(c, lifted); c.clip();
+  let gr = c.createLinearGradient(mx, my, mx - nx * 90 * u, my - ny * 90 * u);
+  gr.addColorStop(0, 'rgba(0,0,0,' + (0.40 * fade) + ')'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  c.fillStyle = gr; c.fillRect(0, 0, pw, h); c.restore();
 
-  c.save();
-  c.globalAlpha = fade;
-  if (isSpread) page(S.otherPage, S.otherX, S.otherX + pw);
+  // ۲) بخش صافِ باقی‌ماندهٔ برگه
+  if (hasFlat) { c.save(); pathOf(c, flat); c.clip(); page(S.front, 0, pw); c.restore(); }
 
-  // ۱) بخش صافِ برگه (چسبیده به شیرازه) — صفحهٔ فعلی سر جایش می‌ماند
-  c.save(); pathOf(c, flat); c.clip();
-  page(S.leaf, S.leafX, S.leafX + pw);
-  c.restore();
-
-  // ۲) پشتِ کاغذ که تا خورده و روی صفحه افتاده + خمیدگی و نور لبه
-  const refl = lifted.map(q => {
-    const d = (q[0] - mx) * nx + (q[1] - my) * ny;
-    return [q[0] - 2 * d * nx, q[1] - 2 * d * ny];
-  });
-  const back = clipRect(refl, S.leafX, 0, pw, h);
+  // ۳) پشت برگه = بازتاب بخش بلندشده نسبت به خط تا
+  const k = 2 * (mx * nx + my * ny);
+  const refl = lifted.map(p => { const d = (p[0] - mx) * nx + (p[1] - my) * ny; return [p[0] - 2 * d * nx, p[1] - 2 * d * ny]; });
+  const back = clipRect(refl, tw, h);
   if (back.length >= 3) {
-    // سایهٔ ملایم پشت برگه روی صفحه
-    c.save();
-    c.strokeStyle = 'rgba(0,0,0,.10)'; c.lineWidth = 18; c.lineJoin = 'round';
-    pathOf(c, back); c.stroke();
-    c.restore();
+    c.strokeStyle = 'rgba(0,0,0,' + (0.13 * fade) + ')'; c.lineWidth = 14 * u; c.lineJoin = 'round';
+    if (hasFlat) { c.save(); pathOf(c, flat); c.clip(); pathOf(c, back); c.stroke(); c.restore(); }
+    if (isSpread) { c.save(); c.beginPath(); c.rect(pw, 0, pw, h); c.clip(); pathOf(c, back); c.stroke(); c.restore(); }
 
     c.save(); pathOf(c, back); c.clip();
-    c.fillStyle = paper; c.fillRect(S.leafX, 0, pw, h);                      // پشتِ کاغذِ سفید
-    const g = c.createLinearGradient(mx + nx * dist * .55, my + ny * dist * .55, mx - nx * dist * .55, my - ny * dist * .55);
-    g.addColorStop(0, S.dark ? 'rgba(255,255,255,.16)' : 'rgba(255,255,255,.9)');  // لبهٔ آزاد کاغذ نور می‌گیرد
-    g.addColorStop(.18, 'rgba(0,0,0,.02)');
-    g.addColorStop(.72, 'rgba(0,0,0,.10)');
-    g.addColorStop(1, 'rgba(0,0,0,.30)');                                        // نزدیک خط تا سایه
-    c.fillStyle = g; c.fillRect(S.leafX, 0, pw, h);
-    c.restore();
-
-    // خط تای نازک کاغذ
-    c.save();
-    c.strokeStyle = S.dark ? 'rgba(255,255,255,.14)' : 'rgba(0,0,0,.12)';
-    c.lineWidth = 1.4; pathOf(c, back); c.stroke();
+    const A = 1 - 2 * nx * nx, B = -2 * nx * ny, D = 1 - 2 * ny * ny;
+    if (isSpread && S.back) {
+      // پشت واقعی برگه: صفحهٔ راستِ بعدی (آینه‌ای نسبت به رو)
+      c.save(); c.transform(A, B, B, D, k * nx, k * ny); c.transform(-1, 0, 0, 1, pw, 0);
+      c.drawImage(S.back, 0, 0, pw, h); c.restore();
+    } else {
+      // تک‌صفحه: شبح کم‌رنگ روی کاغذ
+      c.save(); c.transform(A, B, B, D, k * nx, k * ny); page(S.front, 0, pw); c.restore();
+      c.fillStyle = S.dark ? 'rgba(23,23,23,.78)' : 'rgba(255,255,255,.78)'; c.fillRect(0, 0, tw, h);
+    }
+    gr = c.createLinearGradient(mx, my, mx + nx * 120 * u, my + ny * 120 * u);
+    gr.addColorStop(0, 'rgba(0,0,0,' + (0.44 * fade) + ')'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    c.fillStyle = gr; c.fillRect(0, 0, tw, h);
     c.restore();
   }
-  c.restore();
   gutter();
 }
 
@@ -804,7 +799,7 @@ function drawBook(c, pw, h, isSpread, S) {
 const cvs = $('book'), ctx = cvs.getContext('2d');
 let spread = false;
 let L = { pw: 0, ph: 0, cw: 0, dpr: 1 };
-let curl = { dir: 0, corner: [0, 0], finger: [0, 0] };   // گوشهٔ گرفته‌شده و جای انگشت
+let curl = { dir: 0, cy: 0, px: 0, py: 0 };
 let busy = false, rafId = 0, settleSeq = 0;
 function cancelSettle() { settleSeq++; busy = false; }   // انیمیشن جاری رها می‌شود تا صفحهٔ اشتباه ورق نخورد
 const step = () => spread ? 2 : 1;
@@ -820,19 +815,12 @@ function scheduleRender() { if (!rafId) rafId = requestAnimationFrame(() => { ra
 function render() {
   if (!L.pw) return;
   const st = step(), cur = pairOf(currentFile), nx = pairOf(currentFile + st), pv = pairOf(currentFile - st);
-  const S = { dir: curl.dir, corner: curl.corner, finger: curl.finger, dark: darkNow() };
+  const S = { cy: curl.cy, px: curl.px, py: curl.py, curling: curl.dir !== 0, dark: darkNow() };
   if (curl.dir === 1) {
-    S.leaf = getTex(cur.L); S.leafX = 0;                    // برگهٔ سمت چپ
-    S.otherPage = spread ? getTex(cur.R) : null; S.otherX = L.pw;
-    S.underL = getTex(nx.L); S.underR = spread ? getTex(nx.R) : null;
+    S.front = getTex(cur.L); S.back = spread ? getTex(nx.R) : null; S.underL = getTex(nx.L); S.underR = spread ? getTex(cur.R) : null;
   } else if (curl.dir === -1) {
-    S.leaf = spread ? getTex(cur.R) : getTex(cur.L); S.leafX = spread ? L.pw : 0;
-    S.otherPage = spread ? getTex(cur.L) : null; S.otherX = 0;
-    S.underL = getTex(pv.L); S.underR = spread ? getTex(pv.R) : null;
-  } else {
-    S.leaf = getTex(cur.L); S.leafX = 0;
-    S.otherPage = spread ? getTex(cur.R) : null; S.otherX = L.pw;
-  }
+    S.front = getTex(pv.L); S.back = spread ? getTex(cur.R) : null; S.underL = getTex(cur.L); S.underR = spread ? getTex(pv.R) : null;
+  } else { S.front = getTex(cur.L); S.underR = spread ? getTex(cur.R) : null; }
   ctx.setTransform(L.dpr, 0, 0, L.dpr, 0, 0);
   ctx.clearRect(0, 0, L.cw, L.ph);
   drawBook(ctx, L.pw, L.ph, spread, S);
@@ -924,39 +912,33 @@ function goToFile(n) {
   cancelSettle(); curl.dir = 0;
   currentFile = n; afterChange();
 }
-// حرکت کاغذ از p1 به p2 (در پایان، اگر commit باشد صفحه عوض می‌شود)
-function settle(p1, p2, commit, dur) {
+function settle(tpx, tpy, commit, dur, arc) {
   const id = ++settleSeq;
   busy = true;
-  const dir = curl.dir, st = step(), t0 = performance.now();
+  const px0 = curl.px, py0 = curl.py, dir = curl.dir, st = step(), t0 = performance.now();
   const finish = () => {
     if (id !== settleSeq) return;                            // ورق تازه‌ای جای این انیمیشن را گرفته است
     try { if (commit) currentFile += dir * st; curl.dir = 0; }
     finally { busy = false; if (commit) afterChange(); else render(); }
   };
-  if (dur <= 0) { curl.finger = p2; finish(); return; }        // کاهش حرکت / حالت بی‌انیمیشن
-  const ease = f => f < 0.5 ? 4 * f * f * f : 1 - Math.pow(-2 * f + 2, 3) / 2;
+  if (dur <= 0) { curl.px = tpx; curl.py = tpy; finish(); return; }   // کاهش حرکت
   const tick = now => {
     if (id !== settleSeq) return;
-    const f = Math.min(1, (now - t0) / dur), e = ease(f);
-    curl.finger = [p1[0] + (p2[0] - p1[0]) * e, p1[1] + (p2[1] - p1[1]) * e];
+    const f = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - f, 3);
+    curl.px = px0 + (tpx - px0) * e;
+    curl.py = py0 + (tpy - py0) * e - (arc ? 0.22 * L.ph * Math.sin(Math.PI * e) : 0);
     render();
     if (f < 1) requestAnimationFrame(tick); else finish();
   };
   requestAnimationFrame(tick);
 }
-const spinePoint = cy => [spread ? L.pw : 0, cy];            // گوشهٔ شیرازه‌ای که برگه به آن چسبیده است
-function autoTurn(dir) {                                     // کلید جهت‌دار و دکمه‌های کناری
+function autoTurn(dir) {                                   // کلید جهت‌دار و دکمه‌های کناری: ورق از گوشهٔ پایین
   if (busy) return;
   if (!canTurn(dir)) { edgeHint(dir); return; }
-  if (scale > 1.05) resetZoom();                             // با زوم فعال هم باید بتوان ورق زد
-  curl.dir = dir;
-  const cy = L.ph, corner = [dir > 0 ? 0 : (spread ? 2 * L.pw : L.pw), cy];
-  const target = dir > 0 ? [L.pw, cy] : [spread ? L.pw : 0, cy];
-  curl.corner = corner; curl.finger = corner;
+  if (scale > 1.05) resetZoom();                           // با زوم فعال هم باید بتوان ورق زد
   const rm = reducedMQ.matches;
-  curl.finger = rm ? target : corner;
-  settle(corner, target, true, rm ? 0 : 520);
+  curl.dir = dir; curl.cy = L.ph; curl.px = dir > 0 ? 0 : 2 * L.pw; curl.py = L.ph;
+  settle(dir > 0 ? 2 * L.pw : 0, L.ph, true, rm ? 0 : 460, !rm);
 }
 const nextPage = () => autoTurn(1), prevPage = () => autoTurn(-1);
 
@@ -985,29 +967,30 @@ function handleTap(x, y) {
   lastTap = now; lastTapPos = { x, y }; clearTimeout(tapT);
   tapT = setTimeout(() => { lastTap = 0; document.body.classList.toggle('immersive'); }, 300);
 }
-function startCurl(dir, x, y) {
+function startCurl(dx) {
+  const dir = dx > 0 ? 1 : -1;                              // کشیدن از چپ به راست = صفحهٔ بعد
   if (!canTurn(dir)) { g.mode = 'none'; edgeHint(dir); return; }
   clearTimeout(tapT); lastTap = 0;                          // حرکت افقی، «تک‌ضربه» نیست
-  const cy = y < L.ph / 2 ? 0 : L.ph;                        // نزدیک‌ترین گوشه به انگشت
+  const r = cvs.getBoundingClientRect(), startY = clamp(g.sy - r.top, 0, L.ph);
   curl.dir = dir;
-  curl.corner = [dir > 0 ? 0 : (spread ? 2 * L.pw : L.pw), cy];
-  curl.finger = [clamp(x, 0, L.cw), clamp(y, 0, L.ph)];
+  curl.cy = startY < L.ph * 0.2 ? 0 : startY > L.ph * 0.8 ? L.ph : startY;   // نزدیک بالا/پایین به گوشه می‌چسبد
+  curl.px = dir > 0 ? 0 : 2 * L.pw; curl.py = curl.cy;
   g.mode = 'curl';
 }
-function updateCurl(x, y) {
-  curl.finger = [clamp(x, 0, L.cw), clamp(y, 0, L.ph)];
+function updateCurl(dx, dy) {
+  const k = 1.25, maxX = 2 * L.pw;
+  curl.px = clamp(curl.dir > 0 ? dx * k : maxX + dx * k, 0, maxX);
+  curl.py = clamp(curl.cy + dy, -0.15 * L.ph, 1.15 * L.ph);
   scheduleRender();
 }
 function finishCurl(gg, cancelled) {
-  let vx = 0, vy = 0; const s = gg.samples;
-  if (s.length >= 2) { const a = s[0], b = s[s.length - 1], dt = b[1] - a[1]; if (dt > 0) { vx = (b[0] - a[0]) / dt * 1000; vy = (b[2] - a[2]) / dt * 1000; } }
-  const dir = curl.dir, C = curl.corner, P = curl.finger;
-  const target = dir > 0 ? [L.pw, C[1]] : [spread ? L.pw : 0, C[1]];
-  const dist = Math.hypot(P[0] - C[0], P[1] - C[1]);
-  const toward = dir > 0 ? vx > 550 : vx < -550;
-  const commit = !cancelled && (dist > 0.5 * L.pw || toward);
-  if (commit) settle(P, target, true, reducedMQ.matches ? 0 : 300);
-  else settle(P, C, false, reducedMQ.matches ? 0 : 220);
+  let vx = 0; const s = gg.samples;
+  if (s.length >= 2) { const a = s[0], b = s[s.length - 1], dt = b[1] - a[1]; if (dt > 0) vx = (b[0] - a[0]) / dt * 1000; }
+  const dir = curl.dir, pw = L.pw, maxX = 2 * pw;
+  let commit = false;
+  if (!cancelled) commit = dir > 0 ? ((curl.px > 0.5 * pw && vx > -600) || vx > 1100) : (((maxX - curl.px) > 0.5 * pw && vx < 600) || vx < -1100);
+  const target = dir > 0 ? (commit ? maxX : 0) : (commit ? 0 : maxX);
+  settle(target, curl.cy, commit, reducedMQ.matches ? 0 : 300, false);
 }
 swipe.addEventListener('pointerdown', e => {
   if (e.target.closest('.nav-btn')) return;
@@ -1043,15 +1026,9 @@ swipe.addEventListener('pointermove', e => {
   const dx = e.clientX - g.sx, dy = e.clientY - g.sy;
   if (!g.moved && Math.hypot(dx, dy) > 8) g.moved = true;
   if (g.mode === 'pan') { if (g.moved) { tx = g.tx0 + dx; ty = g.ty0 + dy; clampPan(); applyTransform(false); } }
-  else if (g.mode === 'idle' && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) {
-    const r = cvs.getBoundingClientRect();
-    startCurl(dx > 0 ? 1 : -1, e.clientX - r.left, e.clientY - r.top);
-  }
-  if (g.mode === 'curl') {
-    const r = cvs.getBoundingClientRect();
-    updateCurl(e.clientX - r.left, e.clientY - r.top);
-  }
-  g.samples.push([e.clientX, e.clientY, performance.now()]); if (g.samples.length > 8) g.samples.shift();
+  else if (g.mode === 'idle' && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.2) startCurl(dx);
+  if (g.mode === 'curl') updateCurl(dx, dy);
+  g.samples.push([e.clientX, performance.now()]); if (g.samples.length > 8) g.samples.shift();
 });
 function pointerEnd(e) {
   ptrs.delete(e.pointerId);
