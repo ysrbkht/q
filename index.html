@@ -65,12 +65,11 @@ input{font-family:inherit;color:inherit}
 .desk{display:none}
 body.immersive .hdr,body.is-fs .hdr{transform:translateY(-140%);opacity:0;pointer-events:none}
 body.immersive .dock,body.is-fs .dock{transform:translateY(170%);opacity:0;pointer-events:none}
-body.immersive,body.is-fs{--top:calc(env(safe-area-inset-top,0px) + 8px);--bot:calc(env(safe-area-inset-bottom,0px) + 8px)}
-body.is-fs{--top:14px;--bot:14px}
+body.immersive,body.is-fs{--top:0px;--bot:0px}
 @media(max-height:480px){:root{--top:calc(env(safe-area-inset-top,0px) + 6px);--bot:6px}.hdr,.dock{opacity:.96}}
 
 /* ---------- کتاب ---------- */
-.main-content{position:fixed;inset:0;touch-action:none}
+.main-content{position:fixed;left:0;right:0;top:var(--vvTop,0px);height:var(--vvH,100%);touch-action:none}
 .book-area{position:absolute;left:8px;right:8px;top:var(--top);bottom:var(--bot);display:flex;align-items:center;justify-content:center;transition:top .45s var(--ease),bottom .45s var(--ease)}
 #book{display:block;border-radius:2px;box-shadow:0 2px 9px rgba(0,0,0,.24),0 0 0 .5px rgba(0,0,0,.14);transform-origin:center;will-change:transform;touch-action:none}
 #book.spread{box-shadow:0 6px 22px rgba(0,0,0,.3),0 0 0 .5px rgba(0,0,0,.16)}
@@ -511,7 +510,7 @@ function applyTranslations() {
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t[el.dataset.i18n]; });
   document.querySelectorAll('[data-i18n-t]').forEach(el => { const v = t[el.dataset.i18nT]; el.title = v; el.setAttribute('aria-label', v); });
   document.querySelectorAll('[data-i18n-ph]').forEach(el => { el.placeholder = t[el.dataset.i18nPh]; });
-  const v = $('verTxt'); if (v) v.textContent = t.version + ' ' + fmt('3.4');
+  const v = $('verTxt'); if (v) v.textContent = t.version + ' ' + fmt('3.5');
 }
 function setLanguage(lang) {
   currentLang = lang;
@@ -843,7 +842,28 @@ function layout() {
   render(); updateChrome();
 }
 new ResizeObserver(() => layout()).observe($('bookArea'));
-addEventListener('orientationchange', () => setTimeout(layout, 120));
+addEventListener('orientationchange', () => setTimeout(() => { syncViewport(); layout(); }, 120));
+
+// ================== Viewport (آیفون: ارتفاع واقعیِ دیده‌شده) ==================
+// در سافاری آیفون «۱۰۰٪/۱۰۰vh» ارتفاعِ بزرگ‌تر از صفحهٔ دیده‌شده است، پس کتاب بالا می‌نشیند و
+// پایینش خالی (سفید) می‌ماند. ارتفاع و جابه‌جاییِ visualViewport به CSS داده می‌شود تا صفحه پر شود.
+const vv = window.visualViewport || null;
+function syncViewport() {
+  const h = Math.round(vv ? vv.height : innerHeight);
+  const t = Math.round(vv ? vv.offsetTop : 0);
+  const de = document.documentElement;
+  de.style.setProperty('--vvH', h + 'px');
+  de.style.setProperty('--vvTop', t + 'px');
+}
+let vpRaf = 0;
+function onViewportChange() {
+  syncViewport();
+  if (vpRaf) return;
+  vpRaf = requestAnimationFrame(() => { vpRaf = 0; layout(); });
+}
+if (vv) { vv.addEventListener('resize', onViewportChange); vv.addEventListener('scroll', onViewportChange); }
+addEventListener('resize', onViewportChange);
+syncViewport();
 
 // ================== Chrome (نوار بالا، نشانه‌ها) ==================
 let bookmarks = [];
@@ -1257,8 +1277,25 @@ $('btnGoto').onclick = () => openOverlay('gotoOverlay');
 $('btnQuick').onclick = toggleQuick;
 $('btnThemeHome').onclick = toggleQuick;
 $('btnSettings').onclick = () => openOverlay('settingsOverlay');
-$('btnFullscreen').onclick = () => { if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {}); else document.exitFullscreen(); };
-document.addEventListener('fullscreenchange', () => document.body.classList.toggle('is-fs', !!document.fullscreenElement));
+// ================== تمام‌صفحه (در آیفون Fullscreen API وجود ندارد) ==================
+const fsNow = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+function setFsUI(on) { document.body.classList.toggle('is-fs', on); onViewportChange(); }
+function toggleFullscreen() {
+  const d = document, el = d.documentElement;
+  if (fsNow()) { const ex = d.exitFullscreen || d.webkitExitFullscreen; try { ex.call(d); } catch (e) {} return; }
+  const cssFull = () => setFsUI(!d.body.classList.contains('is-fs'));   // آیفون: تمام‌صفحه با CSS
+  if (el.requestFullscreen) {
+    let p = null;
+    try { p = el.requestFullscreen(); } catch (e) { p = null; }
+    if (p && p.catch) p.catch(cssFull);        // سافاری آیفون: رد می‌شود
+    return;
+  }
+  if (el.webkitRequestFullscreen) { try { el.webkitRequestFullscreen(); return; } catch (e) {} }
+  cssFull();
+}
+$('btnFullscreen').onclick = toggleFullscreen;
+['fullscreenchange', 'webkitfullscreenchange'].forEach(ev =>
+  document.addEventListener(ev, () => setFsUI(!!fsNow())));
 $('navRight').onclick = prevPage;
 $('navLeft').onclick = nextPage;
 $('splashContinue').onclick = closeSplash;
